@@ -1,0 +1,1928 @@
+diff --git a/Editor/AppearanceDialog.cpp b/Editor/AppearanceDialog.cpp
+new file mode 100644
+index 0000000..7490b53
+--- /dev/null
++++ b/Editor/AppearanceDialog.cpp
+@@ -0,0 +1,231 @@
++/*
++	This file is part of EqualizerAPO, a system-wide equalizer.
++	Copyright (C) 2026
++
++	This program is free software; you can redistribute it and/or modify
++	it under the terms of the GNU General Public License as published by
++	the Free Software Foundation; either version 2 of the License, or
++	(at your option) any later version.
++
++	This program is distributed in the hope that it will be useful,
++	but WITHOUT ANY WARRANTY; without even the implied warranty of
++	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++	GNU General Public License for more details.
++
++	You should have received a copy of the GNU General Public License along
++	with this program; if not, write to the Free Software Foundation, Inc.,
++	51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++*/
++
++#include "AppearanceDialog.h"
++
++#include <QCheckBox>
++#include <QColorDialog>
++#include <QComboBox>
++#include <QDialogButtonBox>
++#include <QFileDialog>
++#include <QFileInfo>
++#include <QFormLayout>
++#include <QGroupBox>
++#include <QHBoxLayout>
++#include <QLabel>
++#include <QMessageBox>
++#include <QPushButton>
++#include <QSlider>
++#include <QVBoxLayout>
++
++#include "ThemeManager.h"
++
++AppearanceDialog::AppearanceDialog(ThemeManager* manager, QWidget* parent)
++	: QDialog(parent), manager(manager)
++{
++	setWindowTitle(tr("Appearance"));
++	setMinimumWidth(460);
++
++	QVBoxLayout* mainLayout = new QVBoxLayout(this);
++	mainLayout->setSpacing(12);
++
++	// --- theme ---
++	QGroupBox* themeGroup = new QGroupBox(tr("Theme"), this);
++	QFormLayout* themeLayout = new QFormLayout(themeGroup);
++	themeCombo = new QComboBox(themeGroup);
++	themeCombo->addItem(tr("Classic (original look)"), ThemeManager::Classic);
++	themeCombo->addItem(tr("System (automatic)"), ThemeManager::System);
++	themeCombo->addItem(tr("Light"), ThemeManager::Light);
++	themeCombo->addItem(tr("Dark"), ThemeManager::Dark);
++	themeCombo->addItem(tr("Shadow Mode (extra dark)"), ThemeManager::Shadow);
++	themeLayout->addRow(tr("Theme:"), themeCombo);
++
++	QHBoxLayout* accentLayout = new QHBoxLayout();
++	accentButton = new QPushButton(themeGroup);
++	accentButton->setMinimumWidth(110);
++	accentResetButton = new QPushButton(tr("Default"), themeGroup);
++	accentLayout->addWidget(accentButton);
++	accentLayout->addWidget(accentResetButton);
++	accentLayout->addStretch();
++	themeLayout->addRow(tr("Accent color:"), accentLayout);
++	mainLayout->addWidget(themeGroup);
++
++	// --- background ---
++	QGroupBox* backgroundGroup = new QGroupBox(tr("Background image"), this);
++	QFormLayout* backgroundLayout = new QFormLayout(backgroundGroup);
++
++	imageLabel = new QLabel(backgroundGroup);
++	imageLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
++	imageLabel->setWordWrap(true);
++	backgroundLayout->addRow(imageLabel);
++
++	QHBoxLayout* imageButtons = new QHBoxLayout();
++	chooseImageButton = new QPushButton(tr("Choose image..."), backgroundGroup);
++	removeImageButton = new QPushButton(tr("Remove"), backgroundGroup);
++	imageButtons->addWidget(chooseImageButton);
++	imageButtons->addWidget(removeImageButton);
++	imageButtons->addStretch();
++	backgroundLayout->addRow(imageButtons);
++
++	opacitySlider = new QSlider(Qt::Horizontal, backgroundGroup);
++	opacitySlider->setRange(0, 100);
++	opacityValue = new QLabel(backgroundGroup);
++	opacityValue->setMinimumWidth(40);
++	QHBoxLayout* opacityLayout = new QHBoxLayout();
++	opacityLayout->addWidget(opacitySlider);
++	opacityLayout->addWidget(opacityValue);
++	backgroundLayout->addRow(tr("Image opacity:"), opacityLayout);
++
++	modeCombo = new QComboBox(backgroundGroup);
++	modeCombo->addItem(tr("Fill"), ThemeManager::Fill);
++	modeCombo->addItem(tr("Fit"), ThemeManager::Fit);
++	modeCombo->addItem(tr("Stretch"), ThemeManager::Stretch);
++	backgroundLayout->addRow(tr("Display mode:"), modeCombo);
++
++	panelSlider = new QSlider(Qt::Horizontal, backgroundGroup);
++	panelSlider->setRange(20, 100);
++	panelValue = new QLabel(backgroundGroup);
++	panelValue->setMinimumWidth(40);
++	QHBoxLayout* panelLayout = new QHBoxLayout();
++	panelLayout->addWidget(panelSlider);
++	panelLayout->addWidget(panelValue);
++	backgroundLayout->addRow(tr("Panel opacity:"), panelLayout);
++	panelSlider->setToolTip(tr("Lower values let more of the background image show through panels and menus."));
++	mainLayout->addWidget(backgroundGroup);
++
++	// --- effects ---
++	QGroupBox* effectsGroup = new QGroupBox(tr("Effects"), this);
++	QVBoxLayout* effectsLayout = new QVBoxLayout(effectsGroup);
++	animationsCheckBox = new QCheckBox(tr("Smooth transitions and animations"), effectsGroup);
++	effectsCheckBox = new QCheckBox(tr("Visual effects (rounded translucent menus, depth and glow)"), effectsGroup);
++	effectsLayout->addWidget(animationsCheckBox);
++	effectsLayout->addWidget(effectsCheckBox);
++	mainLayout->addWidget(effectsGroup);
++
++	QDialogButtonBox* buttons = new QDialogButtonBox(this);
++	QPushButton* resetButton = buttons->addButton(tr("Reset to defaults"), QDialogButtonBox::ResetRole);
++	buttons->addButton(QDialogButtonBox::Close);
++	mainLayout->addWidget(buttons);
++
++	// --- wiring: every change is applied immediately and saved automatically ---
++	connect(themeCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
++		if (!updating)
++			this->manager->setTheme(static_cast<ThemeManager::Theme>(themeCombo->itemData(index).toInt()));
++	});
++	connect(modeCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
++		if (!updating)
++			this->manager->setBackgroundMode(static_cast<ThemeManager::BackgroundMode>(modeCombo->itemData(index).toInt()));
++	});
++	connect(opacitySlider, &QSlider::valueChanged, this, [this](int value) {
++		opacityValue->setText(QString("%1%").arg(value));
++		if (!updating)
++			this->manager->setBackgroundOpacity(value);
++	});
++	connect(panelSlider, &QSlider::valueChanged, this, [this](int value) {
++		panelValue->setText(QString("%1%").arg(value));
++		if (!updating)
++			this->manager->setPanelOpacity(value);
++	});
++	connect(animationsCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
++		if (!updating)
++			this->manager->setAnimationsEnabled(checked);
++	});
++	connect(effectsCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
++		if (!updating)
++			this->manager->setEffectsEnabled(checked);
++	});
++	connect(chooseImageButton, &QPushButton::clicked, this, &AppearanceDialog::chooseImage);
++	connect(removeImageButton, &QPushButton::clicked, this, [this]() { this->manager->clearBackground(); });
++	connect(accentButton, &QPushButton::clicked, this, &AppearanceDialog::chooseAccent);
++	connect(accentResetButton, &QPushButton::clicked, this, [this]() { this->manager->resetAccentColor(); });
++	connect(resetButton, &QPushButton::clicked, this, &AppearanceDialog::resetDefaults);
++	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
++	connect(manager, &ThemeManager::appearanceChanged, this, &AppearanceDialog::refresh);
++
++	refresh();
++}
++
++void AppearanceDialog::refresh()
++{
++	updating = true;
++
++	themeCombo->setCurrentIndex(themeCombo->findData(manager->theme()));
++	modeCombo->setCurrentIndex(modeCombo->findData(manager->backgroundMode()));
++	opacitySlider->setValue(manager->backgroundOpacity());
++	opacityValue->setText(QString("%1%").arg(manager->backgroundOpacity()));
++	panelSlider->setValue(manager->panelOpacity());
++	panelValue->setText(QString("%1%").arg(manager->panelOpacity()));
++	animationsCheckBox->setChecked(manager->animationsEnabled());
++	effectsCheckBox->setChecked(manager->effectsEnabled());
++
++	QString path = manager->backgroundPath();
++	if (path.isEmpty())
++		imageLabel->setText(tr("No background image selected."));
++	else if (!manager->hasBackground())
++		imageLabel->setText(tr("%0\n(not displayed: file missing, unreadable or Classic theme active)").arg(path));
++	else
++		imageLabel->setText(path);
++
++	bool modern = manager->isModern();
++	bool hasImage = manager->hasBackground();
++	themeCombo->setEnabled(true);
++	chooseImageButton->setEnabled(modern);
++	removeImageButton->setEnabled(!path.isEmpty());
++	opacitySlider->setEnabled(hasImage);
++	modeCombo->setEnabled(hasImage);
++	panelSlider->setEnabled(hasImage);
++	accentButton->setEnabled(modern);
++	accentResetButton->setEnabled(modern && manager->hasCustomAccent());
++	effectsCheckBox->setEnabled(modern);
++
++	// show the accent colour on its button without relying on the stylesheet
++	QColor accent = manager->accentColor();
++	accentButton->setText(accent.name().toUpper());
++	QColor text = accent.lightness() > 150 ? QColor(15, 17, 22) : QColor(255, 255, 255);
++	accentButton->setStyleSheet(QString("QPushButton { background: %1; color: %2; border-radius: 7px; padding: 4px 14px; }")
++	                                .arg(accent.name(), text.name()));
++	if (!modern)
++		accentButton->setStyleSheet(QString());
++
++	updating = false;
++}
++
++void AppearanceDialog::chooseImage()
++{
++	QString path = QFileDialog::getOpenFileName(this, tr("Choose background image"), QString(),
++	                                            tr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp *.tif *.tiff);;All files (*)"));
++	if (path.isEmpty())
++		return;
++
++	QString error;
++	if (!manager->setBackgroundImage(path, &error))
++		QMessageBox::warning(this, tr("Appearance"), tr("The image could not be loaded:\n%0").arg(error));
++}
++
++void AppearanceDialog::chooseAccent()
++{
++	QColor color = QColorDialog::getColor(manager->accentColor(), this, tr("Choose accent color"));
++	if (color.isValid())
++		manager->setAccentColor(color);
++}
++
++void AppearanceDialog::resetDefaults()
++{
++	manager->resetToDefaults();
++}
+diff --git a/Editor/AppearanceDialog.h b/Editor/AppearanceDialog.h
+new file mode 100644
+index 0000000..3bfcb5d
+--- /dev/null
++++ b/Editor/AppearanceDialog.h
+@@ -0,0 +1,65 @@
++/*
++	This file is part of EqualizerAPO, a system-wide equalizer.
++	Copyright (C) 2026
++
++	This program is free software; you can redistribute it and/or modify
++	it under the terms of the GNU General Public License as published by
++	the Free Software Foundation; either version 2 of the License, or
++	(at your option) any later version.
++
++	This program is distributed in the hope that it will be useful,
++	but WITHOUT ANY WARRANTY; without even the implied warranty of
++	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++	GNU General Public License for more details.
++
++	You should have received a copy of the GNU General Public License along
++	with this program; if not, write to the Free Software Foundation, Inc.,
++	51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++*/
++
++#pragma once
++
++#include <QDialog>
++
++class QCheckBox;
++class QComboBox;
++class QLabel;
++class QPushButton;
++class QSlider;
++class ThemeManager;
++
++/**
++ * Appearance settings page. Every change is applied live and saved
++ * automatically by the ThemeManager, so the dialog only needs a Close button.
++ */
++class AppearanceDialog : public QDialog
++{
++	Q_OBJECT
++
++public:
++	explicit AppearanceDialog(ThemeManager* manager, QWidget* parent = nullptr);
++
++private slots:
++	void refresh();
++	void chooseImage();
++	void chooseAccent();
++	void resetDefaults();
++
++private:
++	ThemeManager* manager;
++
++	QComboBox* themeCombo;
++	QLabel* imageLabel;
++	QPushButton* chooseImageButton;
++	QPushButton* removeImageButton;
++	QSlider* opacitySlider;
++	QLabel* opacityValue;
++	QComboBox* modeCombo;
++	QSlider* panelSlider;
++	QLabel* panelValue;
++	QPushButton* accentButton;
++	QPushButton* accentResetButton;
++	QCheckBox* animationsCheckBox;
++	QCheckBox* effectsCheckBox;
++	bool updating = false;
++};
+diff --git a/Editor/Editor.pro b/Editor/Editor.pro
+index 9eeac60..2276bac 100644
+--- a/Editor/Editor.pro
++++ b/Editor/Editor.pro
+@@ -116,6 +116,8 @@ SOURCES += main.cpp\
+ 	widgets/ExponentialSpinBox.cpp \
+ 	FilterTableMimeData.cpp \
+ 	CustomStyle.cpp \
++	ThemeManager.cpp \
++	AppearanceDialog.cpp \
+ 	../AbstractAPOInfo.cpp \
+ 	../VoicemeeterAPOInfo.cpp \
+ 	../helpers/AbstractLibrary.cpp \
+@@ -239,6 +241,8 @@ HEADERS  += \
+ 	widgets/ExponentialSpinBox.h \
+ 	FilterTableMimeData.h \
+ 	CustomStyle.h \
++	ThemeManager.h \
++	AppearanceDialog.h \
+ 	../AbstractAPOInfo.h \
+ 	../VoicemeeterAPOInfo.h \
+ 	../helpers/AbstractLibrary.h \
+diff --git a/Editor/FilterTableRow.cpp b/Editor/FilterTableRow.cpp
+index 93f8cfb..6578cbb 100644
+--- a/Editor/FilterTableRow.cpp
++++ b/Editor/FilterTableRow.cpp
+@@ -23,6 +23,7 @@
+ #include <QScrollBar>
+ 
+ #include "Editor/helpers/GUIHelper.h"
++#include "Editor/ThemeManager.h"
+ #include "FilterTableRow.h"
+ #include "ui_FilterTableRow.h"
+ 
+@@ -100,29 +101,54 @@ void FilterTableRow::paintEvent(QPaintEvent*)
+ 	r = r.marginsAdded(QMarginsF(-1.5, -1.5, -1.5, -0.5));
+ 
+ 	bool dark = GUIHelper::isDarkMode();
++	bool shadow = GUIHelper::isShadowMode();
++	ThemeManager* themeManager = ThemeManager::instance();
++	bool modern = themeManager != NULL && themeManager->isModern();
++	// lets the background image show through when one is set
++	double alpha = themeManager != NULL ? themeManager->panelAlpha() : 1.0;
+ 
+ 	QColor color;
+ 	if (table->getSelectedItems().contains(item))
+ 	{
+-		if (table->getFocusedItem() == item)
++		if (modern)
++		{
++			QColor accent = themeManager->accentColor();
++			if (table->getFocusedItem() == item)
++				color = dark ? accent.darker(115) : accent;
++			else
++				color = dark ? accent.darker(160) : accent.lighter(125);
++		}
++		else if (table->getFocusedItem() == item)
+ 			color = dark ? QColor(44, 111, 222) : QColor(64, 136, 255);
+ 		else
+ 			color = dark ? QColor(34, 86, 171) : QColor(97, 143, 219);
+ 	}
+ 	else
+ 	{
+-		if (table->getFocusedItem() == item)
++		if (shadow)
++			color = table->getFocusedItem() == item ? QColor(70, 76, 92) : QColor(38, 42, 52);
++		else if (table->getFocusedItem() == item)
+ 			color = dark ? QColor(100, 100, 100) : QColor(160, 160, 160);
+ 		else
+ 			color = dark ? QColor(80, 80, 80) : QColor(180, 180, 180);
+ 	}
+ 	painter.setPen(color);
+ 
++	QColor top = dark ? QColor(70, 70, 70) : QColor(255, 255, 255);
++	QColor bottom = dark ? QColor(45, 45, 45) : QColor(230, 230, 230);
++	if (shadow)
++	{
++		top = QColor(24, 27, 34);
++		bottom = QColor(11, 13, 17);
++	}
++	top.setAlphaF(alpha);
++	bottom.setAlphaF(alpha);
++
+ 	QLinearGradient gradient(r.topLeft(), r.bottomLeft());
+-	gradient.setColorAt(0, dark ? QColor(70,70,70) : QColor(255, 255, 255));
+-	gradient.setColorAt(1, dark ? QColor(45,45,45) : QColor(230, 230, 230));
++	gradient.setColorAt(0, top);
++	gradient.setColorAt(1, bottom);
+ 	painter.setBrush(gradient);
+-	painter.drawRoundedRect(r, 5, 5);
++	painter.drawRoundedRect(r, modern ? 8 : 5, modern ? 8 : 5);
+ 
+ 	QRectF r2 = r;
+ 	r2.setRight(ui->labelNumber->geometry().right() - 0.5);
+@@ -131,7 +157,7 @@ void FilterTableRow::paintEvent(QPaintEvent*)
+ 	gradient2.setColorAt(0, dark ? color.darker(170) : color.darker(110));
+ 	gradient2.setColorAt(1, dark ? color.darker(220) : color.darker(150));
+ 	painter.setBrush(gradient2);
+-	painter.drawRoundedRect(r2, 5, 5);
++	painter.drawRoundedRect(r2, modern ? 8 : 5, modern ? 8 : 5);
+ }
+ 
+ void FilterTableRow::updateModel()
+diff --git a/Editor/MainWindow.cpp b/Editor/MainWindow.cpp
+index 852db94..3fd0c54 100644
+--- a/Editor/MainWindow.cpp
++++ b/Editor/MainWindow.cpp
+@@ -31,6 +31,8 @@
+ #include <QMessageBox>
+ #include <QProcess>
+ #include <QSettings>
++#include "ThemeManager.h"
++#include "AppearanceDialog.h"
+ 
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
+@@ -162,6 +164,41 @@ MainWindow::MainWindow(QDir configDir, QWidget* parent)
+ 		connect(action, SIGNAL(triggered(bool)), this, SLOT(languageSelected(bool)));
+ 	}
+ 
++	// Appearance: theme submenu, appearance dialog and background image
++	ThemeManager* themeManager = ThemeManager::instance();
++	if (themeManager != NULL)
++	{
++		themeManager->attachWindow(this);
++
++		QMenu* themeMenu = new QMenu(tr("Theme"), this);
++		themeActionGroup = new QActionGroup(this);
++		themeActionGroup->setExclusive(true);
++		const QPair<ThemeManager::Theme, QString> themes[] = {
++			{ThemeManager::Classic, tr("Classic (original look)")},
++			{ThemeManager::System, tr("System (automatic)")},
++			{ThemeManager::Light, tr("Light")},
++			{ThemeManager::Dark, tr("Dark")},
++			{ThemeManager::Shadow, tr("Shadow Mode")}};
++		for (const QPair<ThemeManager::Theme, QString>& entry : themes)
++		{
++			QAction* themeAction = themeMenu->addAction(entry.second);
++			themeAction->setCheckable(true);
++			themeAction->setData(int(entry.first));
++			themeActionGroup->addAction(themeAction);
++		}
++		connect(themeActionGroup, &QActionGroup::triggered, this, &MainWindow::themeActionSelected);
++
++		QAction* appearanceAction = new QAction(tr("Appearance..."), this);
++		connect(appearanceAction, &QAction::triggered, this, &MainWindow::showAppearanceDialog);
++
++		QAction* languageMenuAction = ui->menuLanguage->menuAction();
++		ui->menuSettings->insertMenu(languageMenuAction, themeMenu);
++		ui->menuSettings->insertAction(languageMenuAction, appearanceAction);
++
++		connect(themeManager, &ThemeManager::appearanceChanged, this, &MainWindow::updateThemeActions);
++		updateThemeActions();
++	}
++
+ 	loadPreferences();
+ }
+ 
+@@ -812,6 +849,33 @@ void MainWindow::languageSelected(bool selected)
+ 	}
+ }
+ 
++void MainWindow::themeActionSelected(QAction* action)
++{
++	ThemeManager* themeManager = ThemeManager::instance();
++	if (themeManager != NULL)
++		themeManager->setTheme(static_cast<ThemeManager::Theme>(action->data().toInt()));
++}
++
++void MainWindow::updateThemeActions()
++{
++	ThemeManager* themeManager = ThemeManager::instance();
++	if (themeManager == NULL || themeActionGroup == NULL)
++		return;
++
++	for (QAction* action : themeActionGroup->actions())
++		action->setChecked(action->data().toInt() == int(themeManager->theme()));
++}
++
++void MainWindow::showAppearanceDialog()
++{
++	ThemeManager* themeManager = ThemeManager::instance();
++	if (themeManager == NULL)
++		return;
++
++	AppearanceDialog dialog(themeManager, this);
++	dialog.exec();
++}
++
+ void MainWindow::on_actionResetAllGlobalPreferences_triggered()
+ {
+ 	if (QMessageBox::question(this, tr("Restart required"), tr("Configuration Editor will be restarted to apply the changed settings. Proceed?")) == QMessageBox::Yes)
+diff --git a/Editor/MainWindow.h b/Editor/MainWindow.h
+index 3f97c6b..86be176 100644
+--- a/Editor/MainWindow.h
++++ b/Editor/MainWindow.h
+@@ -25,6 +25,7 @@
+ #include <QCheckBox>
+ #include <QComboBox>
+ #include <QDir>
++#include <QActionGroup>
+ 
+ #include "FilterTable.h"
+ #include "DeviceAPOInfo.h"
+@@ -91,6 +92,10 @@ private slots:
+ 	void on_actionResetAllGlobalPreferences_triggered();
+ 	void on_actionResetAllFileSpecificPreferences_triggered();
+ 
++	void themeActionSelected(QAction* action);
++	void updateThemeActions();
++	void showAppearanceDialog();
++
+ private:
+ 	FilterTable* addTab(QString title, QString tooltip, QString configPath, QList<QString> lines);
+ 	void getDeviceAndChannelMask(std::shared_ptr<AbstractAPOInfo>* selectedDevice, int* channelMask);
+@@ -115,6 +120,7 @@ private:
+ 	bool noSavePreferences = false;
+ 	bool noSaveFilePreferences = false;
+ 	QStringList recentFiles;
++	QActionGroup* themeActionGroup = NULL;
+ };
+ 
+ Q_DECLARE_METATYPE(std::shared_ptr<AbstractAPOInfo>)
+diff --git a/Editor/ThemeManager.cpp b/Editor/ThemeManager.cpp
+new file mode 100644
+index 0000000..f73c4f4
+--- /dev/null
++++ b/Editor/ThemeManager.cpp
+@@ -0,0 +1,1143 @@
++/*
++	This file is part of EqualizerAPO, a system-wide equalizer.
++	Copyright (C) 2026
++
++	This program is free software; you can redistribute it and/or modify
++	it under the terms of the GNU General Public License as published by
++	the Free Software Foundation; either version 2 of the License, or
++	(at your option) any later version.
++
++	This program is distributed in the hope that it will be useful,
++	but WITHOUT ANY WARRANTY; without even the implied warranty of
++	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++	GNU General Public License for more details.
++
++	You should have received a copy of the GNU General Public License along
++	with this program; if not, write to the Free Software Foundation, Inc.,
++	51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++*/
++
++#include "ThemeManager.h"
++
++#include <QAbstractButton>
++#include <QApplication>
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++#include <QGraphicsDropShadowEffect>
++#include <QGraphicsOpacityEffect>
++#include <QGuiApplication>
++#include <QImageReader>
++#include <QLabel>
++#include <QLinearGradient>
++#include <QMainWindow>
++#include <QMenu>
++#include <QPaintEvent>
++#include <QPainter>
++#include <QPropertyAnimation>
++#include <QPushButton>
++#include <QRadialGradient>
++#include <QSettings>
++#include <QStandardPaths>
++#include <QStyleFactory>
++#include <QStyleHints>
++#include <QTabBar>
++#include <QToolBar>
++#include <QToolButton>
++#include <QVariantAnimation>
++
++#include <functional>
++
++#include "CustomStyle.h"
++
++namespace
++{
++ThemeManager* g_instance = nullptr;
++
++const int MAX_IMAGE_EDGE = 3840;
++const char* const SHADOW_PROPERTY = "eapoShadowEffect";
++
++QString rgba(const QColor& color, double alpha = 1.0)
++{
++	int a = qBound(0, qRound(color.alphaF() * alpha * 255.0), 255);
++	return QString("rgba(%1,%2,%3,%4)").arg(color.red()).arg(color.green()).arg(color.blue()).arg(a);
++}
++
++QColor readableOn(const QColor& background)
++{
++	// perceived luminance
++	double l = 0.299 * background.red() + 0.587 * background.green() + 0.114 * background.blue();
++	return l > 150 ? QColor(15, 17, 22) : QColor(255, 255, 255);
++}
++
++QColor mix(const QColor& a, const QColor& b, double t)
++{
++	return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
++	                        a.greenF() + (b.greenF() - a.greenF()) * t,
++	                        a.blueF() + (b.blueF() - a.blueF()) * t,
++	                        a.alphaF() + (b.alphaF() - a.alphaF()) * t);
++}
++
++QString storedBackgroundDir()
++{
++	return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/appearance";
++}
++
++// Draws a small icon (16x16 design units) into a PNG file, once per colour, and returns its path for use
++// in url(...), or an empty string on failure. Stylesheet sub-controls (arrows, check marks) need image files;
++// generating them lets them follow the theme. PNG is used so that no Qt image plugin is required.
++QString writeIcon(const QString& name, const QColor& color, const std::function<void(QPainter&)>& draw)
++{
++	QString dir = storedBackgroundDir() + "/icons";
++	QDir().mkpath(dir);
++	QString path = QString("%1/%2-%3.png").arg(dir, name, color.name().mid(1));
++	if (!QFileInfo::exists(path))
++	{
++		QImage image(64, 64, QImage::Format_ARGB32_Premultiplied);
++		image.fill(Qt::transparent);
++		QPainter painter(&image);
++		painter.setRenderHint(QPainter::Antialiasing);
++		painter.scale(4, 4);
++		QPen pen(color, 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
++		painter.setPen(pen);
++		painter.setBrush(Qt::NoBrush);
++		draw(painter);
++		painter.end();
++		if (!image.save(path, "PNG"))
++			return QString();
++	}
++	return path;
++}
++}
++
++struct ThemeManager::Colors
++{
++	QColor window, base, altBase;
++	QColor text, mutedText, disabledText;
++	QColor button, buttonHover, buttonPressed;
++	QColor border, accent, accentText;
++	QColor bar, menu, tooltip, input, panel, hover, scroll;
++};
++
++/**
++ * Paints the background image (or the Shadow Mode gradient) on a main window.
++ * It works as an event filter so that MainWindow itself needs no paintEvent.
++ * The painting happens after the window's own background fill and before its
++ * children are drawn, so translucent child widgets let it shine through.
++ */
++class ThemeManager::BackgroundPainter : public QObject
++{
++public:
++	BackgroundPainter(ThemeManager* manager, QWidget* window)
++		: QObject(window), manager(manager), window(window)
++	{
++		window->installEventFilter(this);
++	}
++
++	QWidget* target() const
++	{
++		return window;
++	}
++
++protected:
++	bool eventFilter(QObject* watched, QEvent* event) override
++	{
++		if (watched == window && event->type() == QEvent::Paint)
++		{
++			QPainter painter(window);
++			painter.setClipRegion(static_cast<QPaintEvent*>(event)->region());
++			manager->paintBackground(&painter, window);
++		}
++		return false; // normal painting continues
++	}
++
++private:
++	ThemeManager* manager;
++	QWidget* window;
++};
++
++ThemeManager::ThemeManager(const QString& settingsPath, QObject* parent)
++	: QObject(parent), settingsPath(settingsPath)
++{
++	g_instance = this;
++
++	originalStyleName = QApplication::style()->name();
++	currentStyleName = originalStyleName;
++	originalPalette = QGuiApplication::palette();
++
++	saveTimer.setSingleShot(true);
++	saveTimer.setInterval(400);
++	connect(&saveTimer, &QTimer::timeout, this, &ThemeManager::save);
++
++#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
++	connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this]() {
++		if (currentTheme == System || currentTheme == Classic)
++			applyAppearance(true);
++	});
++#endif
++
++	qApp->installEventFilter(this);
++	load();
++}
++
++ThemeManager::~ThemeManager()
++{
++	if (saveTimer.isActive())
++	{
++		saveTimer.stop();
++		save();
++	}
++
++	qApp->removeEventFilter(this);
++	if (g_instance == this)
++		g_instance = nullptr;
++}
++
++ThemeManager* ThemeManager::instance()
++{
++	return g_instance;
++}
++
++void ThemeManager::initialize()
++{
++	applyAppearance(false);
++	initialized = true;
++}
++
++// ------------------------------------------------------------------ settings
++
++void ThemeManager::load()
++{
++	QSettings settings(settingsPath, QSettings::NativeFormat);
++	settings.beginGroup("appearance");
++
++	QString name = settings.value("theme", "system").toString().toLower();
++	if (name == "classic")
++		currentTheme = Classic;
++	else if (name == "light")
++		currentTheme = Light;
++	else if (name == "dark")
++		currentTheme = Dark;
++	else if (name == "shadow")
++		currentTheme = Shadow;
++	else
++		currentTheme = System;
++
++	bgPath = settings.value("backgroundPath").toString();
++	bgOpacity = qBound(0, settings.value("backgroundOpacity", 60).toInt(), 100);
++	bgMode = static_cast<BackgroundMode>(qBound(0, settings.value("backgroundMode", int(Fill)).toInt(), int(Stretch)));
++	panelOpacityValue = qBound(20, settings.value("panelOpacity", 80).toInt(), 100);
++
++	QColor accent(settings.value("accent").toString());
++	customAccent = accent.isValid() ? accent : QColor();
++
++	animations = settings.value("animations", true).toBool();
++	effects = settings.value("effects", true).toBool();
++	settings.endGroup();
++
++	loadBackgroundImage();
++}
++
++void ThemeManager::save()
++{
++	QSettings settings(settingsPath, QSettings::NativeFormat);
++	settings.beginGroup("appearance");
++	settings.setValue("theme", themeName(currentTheme));
++	settings.setValue("backgroundPath", bgPath);
++	settings.setValue("backgroundOpacity", bgOpacity);
++	settings.setValue("backgroundMode", int(bgMode));
++	settings.setValue("panelOpacity", panelOpacityValue);
++	settings.setValue("accent", customAccent.isValid() ? customAccent.name() : QString());
++	settings.setValue("animations", animations);
++	settings.setValue("effects", effects);
++	settings.endGroup();
++	settings.sync();
++}
++
++void ThemeManager::scheduleSave()
++{
++	saveTimer.start();
++}
++
++void ThemeManager::changed(bool animate)
++{
++	scheduleSave();
++	applyAppearance(animate);
++	emit appearanceChanged();
++}
++
++QString ThemeManager::themeName(Theme theme)
++{
++	switch (theme)
++	{
++	case Classic:
++		return "classic";
++	case Light:
++		return "light";
++	case Dark:
++		return "dark";
++	case Shadow:
++		return "shadow";
++	default:
++		return "system";
++	}
++}
++
++// ------------------------------------------------------------------ accessors
++
++ThemeManager::Theme ThemeManager::theme() const
++{
++	return currentTheme;
++}
++
++void ThemeManager::setTheme(Theme newTheme)
++{
++	if (newTheme == currentTheme)
++		return;
++
++	currentTheme = newTheme;
++	changed();
++}
++
++bool ThemeManager::isDark() const
++{
++	return dark;
++}
++
++bool ThemeManager::isShadow() const
++{
++	return shadow;
++}
++
++bool ThemeManager::isModern() const
++{
++	return currentTheme != Classic;
++}
++
++bool ThemeManager::hasBackground() const
++{
++	return isModern() && !bgImage.isNull();
++}
++
++QString ThemeManager::backgroundPath() const
++{
++	return bgPath;
++}
++
++bool ThemeManager::setBackgroundImage(const QString& path, QString* errorMessage)
++{
++	QImageReader reader(path);
++	reader.setAutoTransform(true);
++	QImage image = reader.read();
++	if (image.isNull())
++	{
++		if (errorMessage)
++			*errorMessage = reader.errorString();
++		return false;
++	}
++
++	// keep a private copy so that the background survives if the original is moved or deleted
++	QString dir = storedBackgroundDir();
++	QDir().mkpath(dir);
++	for (const QFileInfo& old : QDir(dir).entryInfoList(QStringList("background.*"), QDir::Files))
++		QFile::remove(old.absoluteFilePath());
++	QFile::copy(path, dir + "/background." + QFileInfo(path).suffix().toLower());
++
++	if (qMax(image.width(), image.height()) > MAX_IMAGE_EDGE)
++		image = image.scaled(MAX_IMAGE_EDGE, MAX_IMAGE_EDGE, Qt::KeepAspectRatio, Qt::SmoothTransformation);
++
++	bgImage = image;
++	bgPath = path;
++	bgCache = QPixmap();
++	changed();
++	return true;
++}
++
++void ThemeManager::clearBackground()
++{
++	if (bgPath.isEmpty() && bgImage.isNull())
++		return;
++
++	for (const QFileInfo& old : QDir(storedBackgroundDir()).entryInfoList(QStringList("background.*"), QDir::Files))
++		QFile::remove(old.absoluteFilePath());
++
++	bgImage = QImage();
++	bgPath.clear();
++	bgCache = QPixmap();
++	changed();
++}
++
++int ThemeManager::backgroundOpacity() const
++{
++	return bgOpacity;
++}
++
++void ThemeManager::setBackgroundOpacity(int percent)
++{
++	percent = qBound(0, percent, 100);
++	if (percent == bgOpacity)
++		return;
++
++	bgOpacity = percent;
++	changed(false);
++}
++
++ThemeManager::BackgroundMode ThemeManager::backgroundMode() const
++{
++	return bgMode;
++}
++
++void ThemeManager::setBackgroundMode(BackgroundMode mode)
++{
++	if (mode == bgMode)
++		return;
++
++	bgMode = mode;
++	bgCache = QPixmap();
++	changed(false);
++}
++
++int ThemeManager::panelOpacity() const
++{
++	return panelOpacityValue;
++}
++
++void ThemeManager::setPanelOpacity(int percent)
++{
++	percent = qBound(20, percent, 100);
++	if (percent == panelOpacityValue)
++		return;
++
++	panelOpacityValue = percent;
++	changed(false);
++}
++
++double ThemeManager::panelAlpha() const
++{
++	return hasBackground() ? panelOpacityValue / 100.0 : 1.0;
++}
++
++QColor ThemeManager::accentColor() const
++{
++	return currentColors().accent;
++}
++
++bool ThemeManager::hasCustomAccent() const
++{
++	return customAccent.isValid();
++}
++
++void ThemeManager::setAccentColor(const QColor& color)
++{
++	if (color == customAccent)
++		return;
++
++	customAccent = color;
++	changed(false);
++}
++
++void ThemeManager::resetAccentColor()
++{
++	setAccentColor(QColor());
++}
++
++bool ThemeManager::animationsEnabled() const
++{
++	return animations;
++}
++
++void ThemeManager::setAnimationsEnabled(bool enabled)
++{
++	if (enabled == animations)
++		return;
++
++	animations = enabled;
++	changed(false);
++}
++
++bool ThemeManager::effectsEnabled() const
++{
++	return effects;
++}
++
++void ThemeManager::setEffectsEnabled(bool enabled)
++{
++	if (enabled == effects)
++		return;
++
++	effects = enabled;
++	changed(false);
++}
++
++void ThemeManager::resetToDefaults()
++{
++	for (const QFileInfo& old : QDir(storedBackgroundDir()).entryInfoList(QStringList("background.*"), QDir::Files))
++		QFile::remove(old.absoluteFilePath());
++
++	currentTheme = System;
++	bgImage = QImage();
++	bgPath.clear();
++	bgCache = QPixmap();
++	bgOpacity = 60;
++	bgMode = Fill;
++	panelOpacityValue = 80;
++	customAccent = QColor();
++	animations = true;
++	effects = true;
++	changed();
++}
++
++void ThemeManager::attachWindow(QMainWindow* window)
++{
++	painters.append(new BackgroundPainter(this, window));
++	window->update();
++}
++
++// ------------------------------------------------------------------ background
++
++void ThemeManager::loadBackgroundImage()
++{
++	bgImage = QImage();
++	bgCache = QPixmap();
++	if (bgPath.isEmpty())
++		return;
++
++	// prefer the private copy, fall back to the original file
++	QString source;
++	QFileInfoList copies = QDir(storedBackgroundDir()).entryInfoList(QStringList("background.*"), QDir::Files);
++	if (!copies.isEmpty())
++		source = copies.first().absoluteFilePath();
++	else if (QFileInfo::exists(bgPath))
++		source = bgPath;
++	else
++		return;
++
++	QImageReader reader(source);
++	reader.setAutoTransform(true);
++	QImage image = reader.read();
++	if (image.isNull())
++		return;
++
++	if (qMax(image.width(), image.height()) > MAX_IMAGE_EDGE)
++		image = image.scaled(MAX_IMAGE_EDGE, MAX_IMAGE_EDGE, Qt::KeepAspectRatio, Qt::SmoothTransformation);
++
++	bgImage = image;
++}
++
++void ThemeManager::paintBackground(QPainter* painter, QWidget* window)
++{
++	if (!isModern())
++		return;
++
++	QRect r = window->rect();
++
++	if (hasBackground())
++	{
++		qreal dpr = window->devicePixelRatioF();
++		QSize target(qRound(r.width() * dpr), qRound(r.height() * dpr));
++
++		if (bgCache.isNull() || bgCacheSize != target)
++		{
++			Qt::AspectRatioMode aspect = Qt::KeepAspectRatioByExpanding;
++			if (bgMode == Fit)
++				aspect = Qt::KeepAspectRatio;
++			else if (bgMode == Stretch)
++				aspect = Qt::IgnoreAspectRatio;
++
++			bgCache = QPixmap::fromImage(bgImage.scaled(target, aspect, Qt::SmoothTransformation));
++			bgCache.setDevicePixelRatio(dpr);
++			bgCacheSize = target;
++		}
++
++		QSizeF size = QSizeF(bgCache.size()) / dpr;
++		QPointF pos((r.width() - size.width()) / 2.0, (r.height() - size.height()) / 2.0);
++
++		painter->save();
++		painter->setOpacity(bgOpacity / 100.0);
++		painter->drawPixmap(pos, bgCache);
++		painter->restore();
++	}
++	else if (shadow && effects)
++	{
++		// subtle depth for Shadow Mode: vertical falloff + soft accent glow
++		QLinearGradient base(0, 0, 0, r.height());
++		base.setColorAt(0, QColor(13, 15, 20));
++		base.setColorAt(1, QColor(4, 4, 6));
++		painter->fillRect(r, base);
++
++		QColor glow = currentColors().accent;
++		glow.setAlpha(34);
++		QRadialGradient radial(r.width() * 0.15, -r.height() * 0.05, r.width() * 0.85);
++		radial.setColorAt(0, glow);
++		glow.setAlpha(0);
++		radial.setColorAt(1, glow);
++		painter->fillRect(r, radial);
++	}
++}
++
++// ------------------------------------------------------------------ colours
++
++bool ThemeManager::operatingSystemIsDark() const
++{
++#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
++	return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
++#else
++	return false;
++#endif
++}
++
++ThemeManager::Colors ThemeManager::currentColors() const
++{
++	Colors c;
++
++	if (shadow)
++	{
++		c.window = QColor("#07080a");
++		c.base = QColor("#040506");
++		c.altBase = QColor("#0a0b0e");
++		c.text = QColor("#e2e6ee");
++		c.mutedText = QColor("#8b92a3");
++		c.disabledText = QColor("#4f5565");
++		c.button = QColor("#101217");
++		c.buttonHover = QColor("#171a22");
++		c.buttonPressed = QColor("#0a0b0f");
++		c.border = QColor("#1f232c");
++		c.accent = QColor("#6ea2ff");
++		c.bar = QColor("#0b0c10");
++		c.menu = QColor("#0c0e12");
++		c.tooltip = QColor("#12141a");
++		c.input = QColor("#07080b");
++		c.panel = QColor("#0c0e12");
++		c.hover = QColor("#151922");
++		c.scroll = QColor("#262b36");
++	}
++	else if (dark)
++	{
++		c.window = QColor("#1c1e24");
++		c.base = QColor("#15171c");
++		c.altBase = QColor("#1b1e24");
++		c.text = QColor("#e7e9ef");
++		c.mutedText = QColor("#9aa1b2");
++		c.disabledText = QColor("#666c7a");
++		c.button = QColor("#2a2d36");
++		c.buttonHover = QColor("#343845");
++		c.buttonPressed = QColor("#232630");
++		c.border = QColor("#3b3f4b");
++		c.accent = QColor("#4d8dff");
++		c.bar = QColor("#22252c");
++		c.menu = QColor("#23262d");
++		c.tooltip = QColor("#2b2e37");
++		c.input = QColor("#181a20");
++		c.panel = QColor("#22252c");
++		c.hover = QColor("#30343f");
++		c.scroll = QColor("#444957");
++	}
++	else
++	{
++		c.window = QColor("#f1f3f8");
++		c.base = QColor("#ffffff");
++		c.altBase = QColor("#f5f7fb");
++		c.text = QColor("#1d2230");
++		c.mutedText = QColor("#5d6577");
++		c.disabledText = QColor("#a0a6b4");
++		c.button = QColor("#ffffff");
++		c.buttonHover = QColor("#eef2fb");
++		c.buttonPressed = QColor("#dde4f3");
++		c.border = QColor("#d3d8e4");
++		c.accent = QColor("#2f6fed");
++		c.bar = QColor("#f8f9fc");
++		c.menu = QColor("#ffffff");
++		c.tooltip = QColor("#ffffff");
++		c.input = QColor("#ffffff");
++		c.panel = QColor("#f8f9fc");
++		c.hover = QColor("#e6ebf7");
++		c.scroll = QColor("#c3c9d8");
++	}
++
++	if (customAccent.isValid())
++		c.accent = customAccent;
++	c.accentText = readableOn(c.accent);
++
++	return c;
++}
++
++QPalette ThemeManager::buildPalette(const Colors& c) const
++{
++	QPalette p;
++	p.setColor(QPalette::Window, c.window);
++	p.setColor(QPalette::WindowText, c.text);
++	p.setColor(QPalette::Base, c.base);
++	p.setColor(QPalette::AlternateBase, c.altBase);
++	p.setColor(QPalette::ToolTipBase, c.tooltip);
++	p.setColor(QPalette::ToolTipText, c.text);
++	p.setColor(QPalette::Text, c.text);
++	p.setColor(QPalette::Button, c.button);
++	p.setColor(QPalette::ButtonText, c.text);
++	p.setColor(QPalette::BrightText, QColor(255, 80, 80));
++	p.setColor(QPalette::Link, c.accent);
++	p.setColor(QPalette::LinkVisited, mix(c.accent, c.mutedText, 0.5));
++	p.setColor(QPalette::Highlight, c.accent);
++	p.setColor(QPalette::HighlightedText, c.accentText);
++	p.setColor(QPalette::PlaceholderText, c.mutedText);
++
++	// bevel roles used by the style for frames and separators
++	p.setColor(QPalette::Light, dark ? c.window.lighter(160) : QColor(255, 255, 255));
++	p.setColor(QPalette::Midlight, dark ? c.window.lighter(130) : c.window.darker(103));
++	p.setColor(QPalette::Mid, c.border);
++	p.setColor(QPalette::Dark, dark ? c.window.darker(140) : c.border.darker(130));
++	p.setColor(QPalette::Shadow, QColor(0, 0, 0));
++
++	for (QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
++		p.setColor(QPalette::Disabled, role, c.disabledText);
++	p.setColor(QPalette::Disabled, QPalette::Highlight, mix(c.window, c.accent, 0.35));
++	p.setColor(QPalette::Disabled, QPalette::HighlightedText, c.disabledText);
++
++	return p;
++}
++
++QString ThemeManager::buildStyleSheet(const Colors& c) const
++{
++	// Panel translucency: only active with a background image, or a slight
++	// "glass" effect in Shadow Mode
++	double a = 1.0;
++	if (hasBackground())
++		a = panelOpacityValue / 100.0;
++	else if (shadow && effects)
++		a = 0.94;
++
++	double inputAlpha = qMax(a, 0.85);
++	double menuAlpha = (effects && (shadow || hasBackground())) ? qMax(a, 0.95) : 1.0;
++
++	QColor accentSoft = c.accent;
++	QColor accentHover = mix(c.accent, c.text, 0.12);
++
++	QString qss = QString::fromLatin1(R"QSS(
++QToolTip {
++	background: @tooltip@; color: @text@;
++	border: 1px solid @border@; border-radius: 6px; padding: 5px 8px;
++}
++
++QMenuBar { background: @bar@; padding: 3px 6px; border: none; }
++QMenuBar::item { background: transparent; padding: 5px 11px; margin: 1px 1px; border-radius: 6px; }
++QMenuBar::item:selected { background: @hover@; }
++QMenuBar::item:pressed { background: @accentSoft@; }
++
++QMenu {
++	background: @menu@; border: 1px solid @border@; border-radius: 8px; padding: 6px;
++}
++QMenu::item { padding: 6px 30px 6px 26px; margin: 1px 2px; border-radius: 6px; background: transparent; }
++QMenu::item:selected { background: @accentSoft@; color: @text@; }
++QMenu::item:disabled { color: @disabled@; background: transparent; }
++QMenu::separator { height: 1px; background: @border@; margin: 5px 8px; }
++QMenu::icon { margin-left: 6px; }
++
++QToolBar { background: @bar@; border: none; spacing: 4px; padding: 3px; }
++QToolBar::separator { background: @border@; width: 1px; margin: 4px 6px; }
++QToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px; }
++QToolButton:hover { background: @hover@; border-color: @border@; }
++QToolButton:pressed, QToolButton:checked { background: @accentSoft@; border-color: @accent@; }
++QToolButton:disabled { background: transparent; }
++
++QPushButton {
++	background: @button@; color: @text@;
++	border: 1px solid @border@; border-radius: 7px; padding: 4px 14px;
++}
++QPushButton:hover { background: @buttonHover@; border-color: @accent@; }
++QPushButton:pressed { background: @buttonPressed@; }
++QPushButton:default { border-color: @accent@; }
++QPushButton:checked { background: @accentSoft@; border-color: @accent@; }
++QPushButton:focus { border-color: @accent@; }
++QPushButton:disabled { color: @disabled@; background: transparent; border-color: @border@; }
++
++QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
++	background: @input@; color: @text@;
++	border: 1px solid @border@; border-radius: 6px; padding: 3px 6px;
++	selection-background-color: @accent@; selection-color: @accentText@;
++}
++QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
++	border-color: @accent@;
++}
++QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: @disabled@; }
++QComboBox QAbstractItemView {
++	background: @menuSolid@; border: 1px solid @border@; border-radius: 6px; padding: 3px; outline: none;
++	selection-background-color: @accentSoft@; selection-color: @text@;
++}
++
++QAbstractItemView {
++	background: @input@; alternate-background-color: @altBase@;
++	border: 1px solid @border@; border-radius: 6px; outline: none;
++	selection-background-color: @accent@; selection-color: @accentText@;
++}
++QHeaderView::section {
++	background: @bar@; color: @muted@; border: none; border-bottom: 1px solid @border@; padding: 4px 8px;
++}
++
++QTabWidget::pane {
++	border: 1px solid @border@; border-radius: 8px; background: @panel@; top: -1px;
++}
++QTabBar::tab {
++	background: transparent; color: @muted@;
++	padding: 6px 14px; margin: 3px 2px 0 2px;
++	border: 1px solid transparent; border-bottom: none;
++	border-top-left-radius: 7px; border-top-right-radius: 7px;
++}
++QTabBar::tab:selected { background: @panel@; color: @text@; border-color: @border@; }
++QTabBar::tab:hover:!selected { background: @hover@; color: @text@; }
++
++QGroupBox {
++	background: @group@; border: 1px solid @border@; border-radius: 8px; margin-top: 10px; padding-top: 6px;
++}
++QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 5px; }
++
++QDockWidget::title {
++	background: @bar@; padding: 6px 10px; border: 1px solid @border@; border-bottom: none;
++	border-top-left-radius: 8px; border-top-right-radius: 8px;
++}
++QDockWidget { border: 1px solid @border@; }
++
++QScrollArea { background: transparent; border: none; }
++QScrollArea > QWidget > QWidget { background: transparent; }
++
++QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; }
++QScrollBar::handle:vertical { background: @scroll@; border-radius: 4px; min-height: 30px; margin: 0 2px; }
++QScrollBar::handle:vertical:hover { background: @accent@; }
++QScrollBar:horizontal { background: transparent; height: 12px; margin: 2px; }
++QScrollBar::handle:horizontal { background: @scroll@; border-radius: 4px; min-width: 30px; margin: 2px 0; }
++QScrollBar::handle:horizontal:hover { background: @accent@; }
++QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
++QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
++
++QSlider::groove:horizontal { height: 4px; background: @border@; border-radius: 2px; }
++QSlider::sub-page:horizontal { background: @accent@; border-radius: 2px; }
++QSlider::handle:horizontal { background: @accentHover@; width: 14px; height: 14px; margin: -6px 0; border-radius: 7px; }
++
++QProgressBar { background: @input@; border: 1px solid @border@; border-radius: 6px; text-align: center; }
++QProgressBar::chunk { background: @accent@; border-radius: 5px; }
++
++QSplitter::handle { background: transparent; }
++QStatusBar { background: @bar@; }
++)QSS");
++
++	auto replaceToken = [&qss](const char* token, const QString& value) {
++		qss.replace(QString("@%1@").arg(token), value);
++	};
++
++	replaceToken("tooltip", rgba(c.tooltip));
++	replaceToken("text", rgba(c.text));
++	replaceToken("muted", rgba(c.mutedText));
++	replaceToken("disabled", rgba(c.disabledText));
++	replaceToken("border", rgba(c.border));
++	replaceToken("bar", rgba(c.bar, a));
++	replaceToken("panel", rgba(c.panel, a));
++	// groups only get a glass background above an image, so that labels stay readable
++	replaceToken("group", hasBackground() ? rgba(c.panel, a * 0.9) : QString("transparent"));
++	replaceToken("menu", rgba(c.menu, menuAlpha));
++	replaceToken("menuSolid", rgba(c.menu));
++	replaceToken("input", rgba(c.input, inputAlpha));
++	replaceToken("altBase", rgba(c.altBase, inputAlpha));
++	replaceToken("hover", rgba(c.hover));
++	replaceToken("button", rgba(c.button, inputAlpha));
++	replaceToken("buttonHover", rgba(c.buttonHover));
++	replaceToken("buttonPressed", rgba(c.buttonPressed));
++	replaceToken("scroll", rgba(c.scroll));
++	replaceToken("accentSoft", rgba(accentSoft, 0.32));
++	replaceToken("accentHover", rgba(accentHover));
++	replaceToken("accentText", rgba(c.accentText));
++	replaceToken("accent", rgba(c.accent));
++
++	// Arrows, check marks and radio dots, drawn as theme-coloured images
++	QString downArrow = writeIcon("arrow-down", c.text, [](QPainter& p) {
++		p.drawPolyline(QPolygonF({QPointF(4, 6), QPointF(8, 10), QPointF(12, 6)}));
++	});
++	QString upArrow = writeIcon("arrow-up", c.text, [](QPainter& p) {
++		p.drawPolyline(QPolygonF({QPointF(4, 10), QPointF(8, 6), QPointF(12, 10)}));
++	});
++	QString checkMark = writeIcon("check", c.accentText, [](QPainter& p) {
++		QPen pen = p.pen();
++		pen.setWidthF(2.2);
++		p.setPen(pen);
++		p.drawPolyline(QPolygonF({QPointF(3.6, 8.4), QPointF(6.8, 11.6), QPointF(12.4, 4.8)}));
++	});
++	QString radioDot = writeIcon("radio-dot", c.accentText, [](QPainter& p) {
++		QColor dot = p.pen().color();
++		p.setPen(Qt::NoPen);
++		p.setBrush(dot);
++		p.drawEllipse(QPointF(8, 8), 3.2, 3.2);
++	});
++
++	QColor strong = mix(c.border, c.mutedText, 0.55);
++	qss += QString::fromLatin1(R"QSS(
++QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; }
++QCheckBox::indicator { border: 1px solid @strong@; border-radius: 4px; background: @input@; }
++QRadioButton::indicator { border: 1px solid @strong@; border-radius: 8px; background: @input@; }
++QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @accent@; }
++QCheckBox::indicator:checked, QRadioButton::indicator:checked { background: @accent@; border-color: @accent@; }
++QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: transparent; border-color: @border@; }
++QSpinBox, QDoubleSpinBox { padding-right: 20px; }
++QSpinBox::up-button, QDoubleSpinBox::up-button {
++	subcontrol-origin: border; subcontrol-position: top right; width: 18px;
++	border: none; border-top-right-radius: 5px; background: transparent;
++}
++QSpinBox::down-button, QDoubleSpinBox::down-button {
++	subcontrol-origin: border; subcontrol-position: bottom right; width: 18px;
++	border: none; border-bottom-right-radius: 5px; background: transparent;
++}
++QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
++QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background: @hover@; }
++QComboBox { padding-right: 24px; }
++QComboBox::drop-down {
++	subcontrol-origin: padding; subcontrol-position: top right; width: 22px;
++	border: none; border-top-right-radius: 6px; border-bottom-right-radius: 6px; background: transparent;
++}
++)QSS");
++	qss.replace("@strong@", rgba(strong));
++	qss.replace("@border@", rgba(c.border));
++	qss.replace("@input@", rgba(c.input, inputAlpha));
++	qss.replace("@accent@", rgba(c.accent));
++	qss.replace("@hover@", rgba(c.hover));
++
++	if (!downArrow.isEmpty() && !upArrow.isEmpty() && !checkMark.isEmpty() && !radioDot.isEmpty())
++	{
++		qss += QString("QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(%1); width: 10px; height: 10px; }\n"
++		               "QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QComboBox::down-arrow { image: url(%2); width: 10px; height: 10px; }\n"
++		               "QCheckBox::indicator:checked { image: url(%3); }\n"
++		               "QRadioButton::indicator:checked { image: url(%4); }\n")
++		           .arg(upArrow, downArrow, checkMark, radioDot);
++	}
++
++	// Shadow Mode: faint light edge on glass surfaces for a sense of depth
++	if (shadow)
++	{
++		qss += QString::fromLatin1(R"QSS(
++QMenu { border: 1px solid rgba(255,255,255,26); }
++QPushButton, QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { border-color: rgba(255,255,255,22); }
++QPushButton:hover { border-color: @accent@; }
++QTabWidget::pane { border-color: rgba(255,255,255,20); }
++)QSS");
++		qss.replace("@accent@", rgba(c.accent));
++	}
++
++	return qss;
++}
++
++// ------------------------------------------------------------------ applying
++
++void ThemeManager::applyStyleBase()
++{
++	QString wanted;
++	if (currentTheme == Classic)
++		wanted = operatingSystemIsDark() ? QString("fusion") : originalStyleName;
++	else
++		wanted = "fusion";
++
++	if (wanted == currentStyleName)
++		return;
++
++	QStyle* base = QStyleFactory::create(wanted);
++	if (!base)
++	{
++		wanted = "fusion";
++		base = QStyleFactory::create(wanted);
++	}
++
++	QApplication::setStyle(new CustomStyle(base));
++	currentStyleName = wanted;
++}
++
++void ThemeManager::applyAppearance(bool animate)
++{
++	// Snapshot all visible windows to cross-fade from the old look
++	QList<QPointer<QLabel>> overlays;
++	if (animate && animations && initialized)
++	{
++		for (QWidget* w : QApplication::topLevelWidgets())
++		{
++			if (!w->isVisible() || w->isMinimized())
++				continue;
++			Qt::WindowType type = w->windowType();
++			if (type != Qt::Window && type != Qt::Dialog)
++				continue;
++
++			QLabel* overlay = new QLabel(w);
++			overlay->setAttribute(Qt::WA_TransparentForMouseEvents);
++			overlay->setPixmap(w->grab());
++			overlay->setGeometry(w->rect());
++			overlay->show();
++			overlay->raise();
++			overlays.append(overlay);
++		}
++	}
++
++	switch (currentTheme)
++	{
++	case Light:
++		dark = false;
++		break;
++	case Dark:
++	case Shadow:
++		dark = true;
++		break;
++	default:
++		dark = operatingSystemIsDark();
++	}
++	shadow = currentTheme == Shadow;
++
++	applyStyleBase();
++
++	if (currentTheme == Classic)
++	{
++		qApp->setStyleSheet(QString());
++		QApplication::setPalette(originalPalette);
++	}
++	else
++	{
++		Colors colors = currentColors();
++		QApplication::setPalette(buildPalette(colors));
++		qApp->setStyleSheet(buildStyleSheet(colors));
++	}
++
++	refreshWidgetEffects();
++
++	for (const QPointer<BackgroundPainter>& painter : painters)
++	{
++		if (painter)
++			painter->target()->update();
++	}
++
++	for (const QPointer<QLabel>& overlay : overlays)
++	{
++		if (!overlay)
++			continue;
++
++		QGraphicsOpacityEffect* effect = new QGraphicsOpacityEffect(overlay);
++		overlay->setGraphicsEffect(effect);
++		QPropertyAnimation* fade = new QPropertyAnimation(effect, "opacity", overlay);
++		fade->setDuration(260);
++		fade->setStartValue(1.0);
++		fade->setEndValue(0.0);
++		fade->setEasingCurve(QEasingCurve::OutCubic);
++		connect(fade, &QPropertyAnimation::finished, overlay, &QObject::deleteLater);
++		fade->start();
++	}
++}
++
++// ------------------------------------------------------------------ effects
++
++bool ThemeManager::eventFilter(QObject* watched, QEvent* event)
++{
++	switch (event->type())
++	{
++	case QEvent::Polish:
++		if (QWidget* widget = qobject_cast<QWidget*>(watched))
++			polishWidget(widget);
++		break;
++	case QEvent::Enter:
++	case QEvent::Leave:
++		if (QWidget* widget = qobject_cast<QWidget*>(watched))
++		{
++			if (widget->property(SHADOW_PROPERTY).toBool())
++				animateShadow(widget, event->type() == QEvent::Enter);
++		}
++		break;
++	default:
++		break;
++	}
++
++	return QObject::eventFilter(watched, event);
++}
++
++void ThemeManager::polishWidget(QWidget* widget)
++{
++	bool fancy = isModern() && effects;
++
++	if (QMenu* menu = qobject_cast<QMenu*>(widget))
++	{
++		// rounded corners need a translucent window, otherwise black corners show up
++		if (menu->isWindow())
++			menu->setAttribute(Qt::WA_TranslucentBackground, fancy);
++		return;
++	}
++
++	if (!fancy || !shadow)
++		return;
++
++	bool candidate = qobject_cast<QPushButton*>(widget) != nullptr;
++	if (QToolButton* toolButton = qobject_cast<QToolButton*>(widget))
++		candidate = qobject_cast<QToolBar*>(toolButton->parentWidget()) != nullptr;
++
++	if (!candidate || widget->graphicsEffect() || widget->graphicsProxyWidget())
++		return;
++
++	QGraphicsDropShadowEffect* effect = new QGraphicsDropShadowEffect(widget);
++	effect->setBlurRadius(10);
++	effect->setOffset(0, 2);
++	effect->setColor(QColor(0, 0, 0, 190));
++	widget->setGraphicsEffect(effect);
++	widget->setProperty(SHADOW_PROPERTY, true);
++}
++
++void ThemeManager::refreshWidgetEffects()
++{
++	bool fancy = isModern() && effects;
++
++	for (QWidget* widget : QApplication::allWidgets())
++	{
++		if (QMenu* menu = qobject_cast<QMenu*>(widget))
++		{
++			if (menu->isWindow() && menu->testAttribute(Qt::WA_TranslucentBackground) != fancy)
++				menu->setAttribute(Qt::WA_TranslucentBackground, fancy);
++			continue;
++		}
++
++		bool managed = widget->property(SHADOW_PROPERTY).toBool();
++		if (managed && !(fancy && shadow))
++		{
++			widget->setGraphicsEffect(nullptr);
++			widget->setProperty(SHADOW_PROPERTY, false);
++		}
++		else if (!managed && fancy && shadow && widget->isVisible())
++		{
++			polishWidget(widget);
++		}
++	}
++}
++
++void ThemeManager::animateShadow(QWidget* widget, bool hovered)
++{
++	QGraphicsDropShadowEffect* effect = qobject_cast<QGraphicsDropShadowEffect*>(widget->graphicsEffect());
++	if (!effect)
++		return;
++
++	QVariantAnimation* animation = widget->findChild<QVariantAnimation*>("eapoShadowAnimation");
++	if (!animation)
++	{
++		animation = new QVariantAnimation(widget);
++		animation->setObjectName("eapoShadowAnimation");
++		animation->setDuration(160);
++		animation->setEasingCurve(QEasingCurve::OutCubic);
++		QPointer<QGraphicsDropShadowEffect> guard(effect);
++		QObject::connect(animation, &QVariantAnimation::valueChanged, widget, [guard](const QVariant& value) {
++			if (!guard)
++				return;
++			double t = value.toDouble();
++			QColor accent = ThemeManager::instance() ? ThemeManager::instance()->accentColor() : QColor(110, 162, 255);
++			accent.setAlpha(150);
++			guard->setBlurRadius(10 + 14 * t);
++			guard->setOffset(0, 2 - 2 * t);
++			guard->setColor(mix(QColor(0, 0, 0, 190), accent, t));
++		});
++	}
++
++	animation->stop();
++	if (!animations)
++	{
++		effect->setBlurRadius(hovered ? 24 : 10);
++		effect->setOffset(0, hovered ? 0 : 2);
++		return;
++	}
++
++	double current = (effect->blurRadius() - 10) / 14.0;
++	animation->setStartValue(qBound(0.0, current, 1.0));
++	animation->setEndValue(hovered ? 1.0 : 0.0);
++	animation->start();
++}
+diff --git a/Editor/ThemeManager.h b/Editor/ThemeManager.h
+new file mode 100644
+index 0000000..6b6ef46
+--- /dev/null
++++ b/Editor/ThemeManager.h
+@@ -0,0 +1,168 @@
++/*
++	This file is part of EqualizerAPO, a system-wide equalizer.
++	Copyright (C) 2026
++
++	This program is free software; you can redistribute it and/or modify
++	it under the terms of the GNU General Public License as published by
++	the Free Software Foundation; either version 2 of the License, or
++	(at your option) any later version.
++
++	This program is distributed in the hope that it will be useful,
++	but WITHOUT ANY WARRANTY; without even the implied warranty of
++	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++	GNU General Public License for more details.
++
++	You should have received a copy of the GNU General Public License along
++	with this program; if not, write to the Free Software Foundation, Inc.,
++	51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++*/
++
++#pragma once
++
++#include <QObject>
++#include <QColor>
++#include <QImage>
++#include <QPixmap>
++#include <QPalette>
++#include <QPointer>
++#include <QString>
++#include <QTimer>
++
++class QMainWindow;
++class QWidget;
++class QPainter;
++
++/**
++ * Central place for everything related to the look of the Configuration Editor:
++ * theme (classic / system / light / dark / shadow), custom background image,
++ * accent colour and visual effects.
++ *
++ * This class only touches the GUI layer. It never accesses the audio engine
++ * or the configuration files. All settings are stored under the "appearance"
++ * group of the existing Editor settings location, so existing preferences are
++ * left untouched and older versions simply ignore the new keys.
++ *
++ * One instance lives for the lifetime of a QApplication (see main.cpp).
++ */
++class ThemeManager : public QObject
++{
++	Q_OBJECT
++
++public:
++	enum Theme
++	{
++		Classic = 0, // original look, no stylesheet
++		System = 1, // modern look, follows the operating system (light/dark)
++		Light = 2,
++		Dark = 3,
++		Shadow = 4 // darker than Dark, glass panels, depth effects
++	};
++	Q_ENUM(Theme)
++
++	enum BackgroundMode
++	{
++		Fill = 0, // cover the window, crop what overflows
++		Fit = 1, // whole image visible, keep aspect ratio
++		Stretch = 2 // ignore aspect ratio
++	};
++	Q_ENUM(BackgroundMode)
++
++	explicit ThemeManager(const QString& settingsPath, QObject* parent = nullptr);
++	~ThemeManager() override;
++
++	// nullptr if no QApplication-scoped instance exists
++	static ThemeManager* instance();
++
++	// Applies the stored appearance for the first time (no animation)
++	void initialize();
++
++	// --- theme ---
++	Theme theme() const;
++	void setTheme(Theme theme);
++	static QString themeName(Theme theme);
++
++	// effective state after resolving "System"
++	bool isDark() const;
++	bool isShadow() const;
++	bool isModern() const; // false only for Classic
++
++	// --- background image ---
++	bool hasBackground() const;
++	QString backgroundPath() const;
++	bool setBackgroundImage(const QString& path, QString* errorMessage = nullptr);
++	void clearBackground();
++	int backgroundOpacity() const; // 0..100, opacity of the image
++	void setBackgroundOpacity(int percent);
++	BackgroundMode backgroundMode() const;
++	void setBackgroundMode(BackgroundMode mode);
++	int panelOpacity() const; // 20..100, opacity of panels above an image
++	void setPanelOpacity(int percent);
++	// 1.0 without background image, otherwise panelOpacity / 100
++	double panelAlpha() const;
++
++	// --- accent colour & effects ---
++	QColor accentColor() const; // effective colour
++	bool hasCustomAccent() const;
++	void setAccentColor(const QColor& color);
++	void resetAccentColor();
++	bool animationsEnabled() const;
++	void setAnimationsEnabled(bool enabled);
++	bool effectsEnabled() const;
++	void setEffectsEnabled(bool enabled);
++
++	void resetToDefaults();
++
++	// Makes the manager paint the background image on this window
++	void attachWindow(QMainWindow* window);
++
++signals:
++	void appearanceChanged();
++
++protected:
++	bool eventFilter(QObject* watched, QEvent* event) override;
++
++private:
++	struct Colors;
++	class BackgroundPainter;
++
++	void load();
++	void save();
++	void scheduleSave();
++	void changed(bool animate = true);
++	void applyAppearance(bool animate);
++	void applyStyleBase();
++	Colors currentColors() const;
++	QPalette buildPalette(const Colors& colors) const;
++	QString buildStyleSheet(const Colors& colors) const;
++	void polishWidget(QWidget* widget);
++	void refreshWidgetEffects();
++	void animateShadow(QWidget* widget, bool hovered);
++	void loadBackgroundImage();
++	bool operatingSystemIsDark() const;
++	void paintBackground(QPainter* painter, QWidget* window);
++
++	QString settingsPath;
++	QTimer saveTimer;
++
++	Theme currentTheme = System;
++	bool dark = false;
++	bool shadow = false;
++
++	QString bgPath;
++	QImage bgImage;
++	QPixmap bgCache;
++	QSize bgCacheSize;
++	int bgOpacity = 60;
++	BackgroundMode bgMode = Fill;
++	int panelOpacityValue = 80;
++
++	QColor customAccent;
++	bool animations = true;
++	bool effects = true;
++
++	QString originalStyleName;
++	QString currentStyleName;
++	QPalette originalPalette;
++	QList<QPointer<BackgroundPainter>> painters;
++	bool initialized = false;
++};
+diff --git a/Editor/helpers/GUIHelper.cpp b/Editor/helpers/GUIHelper.cpp
+index 667f68d..0e4fb71 100644
+--- a/Editor/helpers/GUIHelper.cpp
++++ b/Editor/helpers/GUIHelper.cpp
+@@ -25,6 +25,8 @@
+ #include <QScreen>
+ #include <QStyleHints>
+ 
++#include "Editor/ThemeManager.h"
++
+ QSize GUIHelper::scale(QSize size)
+ {
+ 	if (qApp->testAttribute(Qt::AA_Use96Dpi))
+@@ -72,5 +74,21 @@ double GUIHelper::invScaleZoom(double zoom)
+ 
+ bool GUIHelper::isDarkMode()
+ {
++	// The theme manager knows about forced light/dark themes and Shadow Mode.
++	// All custom painted widgets query this function, so they follow the theme automatically.
++	ThemeManager* themeManager = ThemeManager::instance();
++	if (themeManager)
++		return themeManager->isDark();
++
++#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+ 	return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
++#else
++	return false;
++#endif
++}
++
++bool GUIHelper::isShadowMode()
++{
++	ThemeManager* themeManager = ThemeManager::instance();
++	return themeManager && themeManager->isShadow();
+ }
+diff --git a/Editor/helpers/GUIHelper.h b/Editor/helpers/GUIHelper.h
+index be99821..93d18d5 100644
+--- a/Editor/helpers/GUIHelper.h
++++ b/Editor/helpers/GUIHelper.h
+@@ -29,5 +29,6 @@ public:
+ 	static double scaleZoom(double zoom);
+ 	static double invScale(int pixel);
+ 	static double invScaleZoom(double zoom);
+-    static bool isDarkMode();
++	static bool isDarkMode();
++	static bool isShadowMode();
+ };
+diff --git a/Editor/main.cpp b/Editor/main.cpp
+index a88bbaa..de4e78b 100644
+--- a/Editor/main.cpp
++++ b/Editor/main.cpp
+@@ -24,6 +24,7 @@
+ #include <QSettings>
+ #include <QStyleHints>
+ #include "CustomStyle.h"
++#include "ThemeManager.h"
+ #include "MainWindow.h"
+ #include "helpers/RegistryHelper.h"
+ #include "Editor/helpers/GUIHelper.h"
+@@ -45,9 +46,11 @@ int main(int argc, char* argv[])
+ 	do
+ 	{
+ 		QApplication application(argc, argv);
+-		if(GUIHelper::isDarkMode())
+-			application.setStyle("fusion");
+-		application.setStyle(new CustomStyle(application.style()));
++
++		// Owns theme, palette, stylesheet and background image. It also selects the base style
++		// (for the "Classic" theme this reproduces exactly the previous behavior).
++		ThemeManager themeManager(QString::fromWCharArray(EDITOR_REGPATH));
++		themeManager.initialize();
+ 
+ 		QSettings settings(QString::fromWCharArray(EDITOR_REGPATH), QSettings::NativeFormat);
+ 
