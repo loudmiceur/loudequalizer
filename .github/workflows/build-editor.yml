@@ -70,7 +70,7 @@ jobs:
         run: |
           mkdir build-editor
           cd build-editor
-          qmake ..\src\Editor\Editor.pro "CONFIG+=release"
+          qmake ..\src\Editor\Editor.pro "CONFIG+=release" "DEFINES+=_HAS_AUTO_PTR_ETC=1"
           nmake
           if errorlevel 1 exit /b 1
 
