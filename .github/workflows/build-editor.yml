@@ -20,13 +20,17 @@ jobs:
           git -C src checkout 53d885f7f1a097b457e17a5206b7d60f647877a8
           git -C src -c core.autocrlf=false apply --ignore-whitespace --verbose ../equalizerapo-modern-ui.patch
 
-      - name: Installer Qt 6.7.2 (MSVC 2022, 64 bits)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Installer Qt 6.7.2 (MSVC, 64 bits)
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.7.2'
           host: windows
           target: desktop
-          arch: win64_msvc2022_64
+          arch: win64_msvc2019_64
           cache: true
 
       - name: Environnement MSVC
