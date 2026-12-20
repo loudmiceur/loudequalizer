@@ -51,16 +51,14 @@ jobs:
           Copy-Item "$v\include\fftw3.h" "$ff\include\"
           Copy-Item "$v\lib\fftw3f.lib" "$ff\lib\"
 
-      - name: muParserX 3.0.1 (compilation depuis les sources)
+      - name: muParserX 3.0.1 (compilation depuis les sources GitHub)
         shell: pwsh
         run: |
-          curl.exe -L -A "Mozilla/5.0" -o mup.zip "https://sourceforge.net/p/equalizerapo/wiki/Developer%20documentation/attachment/muparserx_v3_0_1_vs_2019.zip"
-          Expand-Archive mup.zip -DestinationPath mup
-          $parser = Get-ChildItem mup -Recurse -Directory -Filter parser | Where-Object { Test-Path "$($_.FullName)\mpParser.cpp" } | Select-Object -First 1
-          if (-not $parser) { throw "Dossier 'parser' de muParserX introuvable dans l'archive" }
+          git clone https://github.com/beltoforion/muparserx.git mupx
+          git -C mupx checkout 06b928eedaaf0306b8dc010573436d4e62fa4875
           $root = "C:\Program Files\muparserx_v3_0_1"
           New-Item -ItemType Directory -Force $root | Out-Null
-          Copy-Item "$($parser.FullName)" "$root\parser" -Recurse
+          Copy-Item "mupx\parser" "$root\parser" -Recurse
           New-Item -ItemType Directory -Force "$root\lib64","obj" | Out-Null
           cl /nologo /c /O2 /EHsc /MD /DNDEBUG /DUNICODE /D_UNICODE /std:c++14 /Fo"obj\" "$root\parser\*.cpp"
           if ($LASTEXITCODE -ne 0) { throw "Compilation de muParserX echouee" }
