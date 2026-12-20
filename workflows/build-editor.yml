@@ -1,0 +1,99 @@
+name: Build Modern Editor
+
+# Lancement manuel : onglet "Actions" > "Build Modern Editor" > "Run workflow"
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Recuperer le code source d'Equalizer APO et appliquer le patch
+        shell: pwsh
+        run: |
+          git -c core.autocrlf=false clone https://github.com/mirror/equalizerapo.git src
+          git -C src checkout 53d885f7f1a097b457e17a5206b7d60f647877a8
+          git -C src -c core.autocrlf=false apply --ignore-whitespace --verbose ../equalizerapo-modern-ui.patch
+
+      - name: Installer Qt 6.7.2 (MSVC 2022, 64 bits)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.2'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Environnement MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Bibliotheques libsndfile et FFTW (vcpkg)
+        shell: pwsh
+        run: |
+          vcpkg install libsndfile:x64-windows fftw3:x64-windows
+          $v = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows"
+          $sf = "C:\Program Files\libsndfile"
+          $ff = "C:\Program Files\fftw"
+          New-Item -ItemType Directory -Force "$sf\include","$sf\lib","$ff\include","$ff\lib" | Out-Null
+          Copy-Item "$v\include\sndfile.h*" "$sf\include\"
+          Copy-Item "$v\lib\sndfile.lib" "$sf\lib\"
+          Copy-Item "$v\include\fftw3.h" "$ff\include\"
+          Copy-Item "$v\lib\fftw3f.lib" "$ff\lib\"
+
+      - name: muParserX 3.0.1 (compilation depuis les sources)
+        shell: pwsh
+        run: |
+          curl.exe -L -A "Mozilla/5.0" -o mup.zip "https://sourceforge.net/p/equalizerapo/wiki/Developer%20documentation/attachment/muparserx_v3_0_1_vs_2019.zip"
+          Expand-Archive mup.zip -DestinationPath mup
+          $parser = Get-ChildItem mup -Recurse -Directory -Filter parser | Where-Object { Test-Path "$($_.FullName)\mpParser.cpp" } | Select-Object -First 1
+          if (-not $parser) { throw "Dossier 'parser' de muParserX introuvable dans l'archive" }
+          $root = "C:\Program Files\muparserx_v3_0_1"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item "$($parser.FullName)" "$root\parser" -Recurse
+          New-Item -ItemType Directory -Force "$root\lib64","obj" | Out-Null
+          cl /nologo /c /O2 /EHsc /MD /DNDEBUG /DUNICODE /D_UNICODE /std:c++14 /Fo"obj\" "$root\parser\*.cpp"
+          if ($LASTEXITCODE -ne 0) { throw "Compilation de muParserX echouee" }
+          lib /nologo /OUT:"$root\lib64\muparserx.lib" obj\*.obj
+          if ($LASTEXITCODE -ne 0) { throw "Creation de muparserx.lib echouee" }
+
+      - name: Compiler l'editeur
+        shell: cmd
+        run: |
+          mkdir build-editor
+          cd build-editor
+          qmake ..\src\Editor\Editor.pro "CONFIG+=release"
+          nmake
+          if errorlevel 1 exit /b 1
+
+      - name: Creer le paquet
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build-editor -Recurse -Filter Editor.exe | Select-Object -First 1
+          if (-not $exe) { throw "Editor.exe introuvable" }
+          New-Item -ItemType Directory -Force pack | Out-Null
+          Copy-Item $exe.FullName pack\EditorModern.exe
+          Compress-Archive pack\EditorModern.exe EditorModern-win64.zip -Force
+          (Get-FileHash EditorModern-win64.zip -Algorithm SHA256).Hash | Out-File EditorModern-win64.zip.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EditorModern-win64
+          path: |
+            EditorModern-win64.zip
+            EditorModern-win64.zip.sha256
+
+      - name: Publier la version (pour le lien de telechargement de l'outil)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: modern-ui-${{ github.run_number }}
+          name: Modern UI build ${{ github.run_number }}
+          files: |
+            EditorModern-win64.zip
+            EditorModern-win64.zip.sha256
