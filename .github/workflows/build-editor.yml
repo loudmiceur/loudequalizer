@@ -49,7 +49,14 @@ jobs:
           Copy-Item "$v\include\sndfile.h*" "$sf\include\"
           Copy-Item "$v\lib\sndfile.lib" "$sf\lib\"
           Copy-Item "$v\include\fftw3.h" "$ff\include\"
-          Copy-Item "$v\lib\fftw3f.lib" "$ff\lib\"
+          # Bibliotheque de liaison FFTW generee depuis la DLL livree avec Equalizer APO
+          # (la version vcpkg n'exporte pas fftwf_make_planner_thread_safe)
+          $dll = (Resolve-Path "src\Setup\lib64\fftw3f.dll").Path
+          $names = dumpbin /exports $dll | ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)') { $Matches[1] } }
+          if (-not ($names -contains 'fftwf_make_planner_thread_safe')) { throw "Export fftwf_make_planner_thread_safe introuvable dans fftw3f.dll" }
+          ("LIBRARY fftw3f", "EXPORTS") + $names | Set-Content fftw3f.def -Encoding ascii
+          lib /nologo /def:fftw3f.def /machine:x64 /out:"$ff\lib\fftw3f.lib"
+          if ($LASTEXITCODE -ne 0) { throw "Creation de fftw3f.lib echouee" }
 
       - name: muParserX 3.0.1 (compilation depuis les sources GitHub)
         shell: pwsh
