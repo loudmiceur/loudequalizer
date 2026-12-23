@@ -20,13 +20,17 @@ jobs:
           git -C src checkout 53d885f7f1a097b457e17a5206b7d60f647877a8
           git -C src -c core.autocrlf=false apply --ignore-whitespace --verbose ../equalizerapo-modern-ui.patch
 
-      - name: Installer Qt 6.7.2 (MSVC 2022, 64 bits)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Installer Qt 6.7.2 (MSVC, 64 bits)
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.7.2'
           host: windows
           target: desktop
-          arch: win64_msvc2022_64
+          arch: win64_msvc2019_64
           cache: true
 
       - name: Environnement MSVC
@@ -45,18 +49,23 @@ jobs:
           Copy-Item "$v\include\sndfile.h*" "$sf\include\"
           Copy-Item "$v\lib\sndfile.lib" "$sf\lib\"
           Copy-Item "$v\include\fftw3.h" "$ff\include\"
-          Copy-Item "$v\lib\fftw3f.lib" "$ff\lib\"
+          # Bibliotheque de liaison FFTW generee depuis la DLL livree avec Equalizer APO
+          # (la version vcpkg n'exporte pas fftwf_make_planner_thread_safe)
+          $dll = (Resolve-Path "src\Setup\lib64\fftw3f.dll").Path
+          $names = dumpbin /exports $dll | ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)') { $Matches[1] } }
+          if (-not ($names -contains 'fftwf_make_planner_thread_safe')) { throw "Export fftwf_make_planner_thread_safe introuvable dans fftw3f.dll" }
+          ("LIBRARY fftw3f", "EXPORTS") + $names | Set-Content fftw3f.def -Encoding ascii
+          lib /nologo /def:fftw3f.def /machine:x64 /out:"$ff\lib\fftw3f.lib"
+          if ($LASTEXITCODE -ne 0) { throw "Creation de fftw3f.lib echouee" }
 
-      - name: muParserX 3.0.1 (compilation depuis les sources)
+      - name: muParserX 3.0.1 (compilation depuis les sources GitHub)
         shell: pwsh
         run: |
-          curl.exe -L -A "Mozilla/5.0" -o mup.zip "https://sourceforge.net/p/equalizerapo/wiki/Developer%20documentation/attachment/muparserx_v3_0_1_vs_2019.zip"
-          Expand-Archive mup.zip -DestinationPath mup
-          $parser = Get-ChildItem mup -Recurse -Directory -Filter parser | Where-Object { Test-Path "$($_.FullName)\mpParser.cpp" } | Select-Object -First 1
-          if (-not $parser) { throw "Dossier 'parser' de muParserX introuvable dans l'archive" }
+          git clone https://github.com/beltoforion/muparserx.git mupx
+          git -C mupx checkout 06b928eedaaf0306b8dc010573436d4e62fa4875
           $root = "C:\Program Files\muparserx_v3_0_1"
           New-Item -ItemType Directory -Force $root | Out-Null
-          Copy-Item "$($parser.FullName)" "$root\parser" -Recurse
+          Copy-Item "mupx\parser" "$root\parser" -Recurse
           New-Item -ItemType Directory -Force "$root\lib64","obj" | Out-Null
           cl /nologo /c /O2 /EHsc /MD /DNDEBUG /DUNICODE /D_UNICODE /std:c++14 /Fo"obj\" "$root\parser\*.cpp"
           if ($LASTEXITCODE -ne 0) { throw "Compilation de muParserX echouee" }
@@ -68,7 +77,7 @@ jobs:
         run: |
           mkdir build-editor
           cd build-editor
-          qmake ..\src\Editor\Editor.pro "CONFIG+=release"
+          qmake ..\src\Editor\Editor.pro "CONFIG+=release" "DEFINES+=_HAS_AUTO_PTR_ETC=1"
           nmake
           if errorlevel 1 exit /b 1
 
@@ -82,12 +91,25 @@ jobs:
           Compress-Archive pack\EditorModern.exe EditorModern-win64.zip -Force
           (Get-FileHash EditorModern-win64.zip -Algorithm SHA256).Hash | Out-File EditorModern-win64.zip.sha256
 
+      - name: Creer le kit d'installation tout-en-un
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force kit | Out-Null
+          Copy-Item outil-installation\* kit\
+          Copy-Item pack\EditorModern.exe kit\
+          $url = "https://github.com/${{ github.repository }}/releases/latest/download/EditorModern-win64.zip"
+          $txt = Get-Content kit\Installer.ps1 -Raw -Encoding UTF8
+          $txt = $txt.Replace('https://github.com/VOTRE-COMPTE/VOTRE-DEPOT/releases/latest/download/EditorModern-win64.zip', $url)
+          Set-Content kit\Installer.ps1 $txt -Encoding utf8BOM
+          Compress-Archive kit\* EqualizerAPO-ModernUI-Installer.zip -Force
+
       - uses: actions/upload-artifact@v4
         with:
           name: EditorModern-win64
           path: |
             EditorModern-win64.zip
             EditorModern-win64.zip.sha256
+            EqualizerAPO-ModernUI-Installer.zip
 
       - name: Publier la version (pour le lien de telechargement de l'outil)
         uses: softprops/action-gh-release@v2
@@ -95,5 +117,6 @@ jobs:
           tag_name: modern-ui-${{ github.run_number }}
           name: Modern UI build ${{ github.run_number }}
           files: |
+            EqualizerAPO-ModernUI-Installer.zip
             EditorModern-win64.zip
             EditorModern-win64.zip.sha256
